@@ -1,0 +1,357 @@
+# 🚀 HLNet 优化配置文件 v2.0
+# 基于专业诊断修复，消除硬编码，解决训练不稳定问题
+
+# ========================================
+# 🔧 模型架构配置 - 修复特征尺寸不匹配
+# ========================================
+model:
+  # HLNet核心架构
+  arc: "tasselnetv2plus"         # 架构类型
+  input_size: 64                 # Counter局部窗口大小 (影响输出25x25)
+  output_stride: 8               # 输出步长
+  patch_size: 2                  # MSSG补丁尺寸
+  
+  # 输入配置
+  in_channels: 3                 # RGB输入通道
+  input_image_size: [256, 256]   # 实际输入图像尺寸
+  
+  # 🔧 修复1: 统一归一化策略，解决R²负值问题
+  normalize_output: false        # 修复后设置：避免预测值过度压缩
+  
+  # 内存和性能优化
+  use_checkpoint: false          # 🔧 禁用梯度检查点，避免与融合模块冲突
+  # 🔧 梯度检查点细粒度控制
+  checkpoint_config:
+    use_fusion_checkpoint: false    # 🚨 关键修复：禁用融合模块检查点（避免_StopRecomputationError）
+    preserve_rng_state: true        # 保持RNG状态一致性
+    use_reentrant: false           # 使用非重入式检查点
+  use_memory_efficient: true     # 启用内存优化版本
+  
+  # 模型输出约束
+  max_count: 500.0               # 适中的最大计数约束
+  min_count: 0.0                 # 最小计数约束
+  
+  # 权重初始化配置 - 消除硬编码
+  counter_init:
+    weight_std: 0.03             # 降低初始化标准差，提高稳定性
+    bias_init: 0.05              # 适中的偏置初始值
+    bn_weight_std: 0.08          # BatchNorm权重标准差
+    bn_weight_mean: 1.0          # BatchNorm权重均值
+  
+  # Normalizer数值稳定性
+  normalizer:
+    stability_min: 1e-8          # 提高数值稳定性
+    stability_max: 1e4           # 降低上限，避免数值爆炸
+  
+  # 🔧 配置化修复：模块启用控制
+  enable_modules:
+    mssg_optimized: true         # 是否启用MSSG模块
+    patch_scanning: true         # 是否启用多方向扫描  true 
+
+# ========================================
+# 📊 数据集配置 - 环境变量优化
+# ========================================
+datasets:
+  # 灵活的根目录配置
+  root_dir: "${DATASET_ROOT:/root/autodl-tmp}"
+  
+  # 标注策略
+  bbox_to_point_strategy: 'center'
+  
+  # WEC2数据集 - 主要数据集
+  WEC2:
+    train:
+      images_dir: "${DATASET_ROOT:/root/autodl-tmp}/WEC2/train/images"
+      annotations_file: "${DATASET_ROOT:/root/autodl-tmp}/WEC2/train.txt"
+    val:
+      images_dir: "${DATASET_ROOT:/root/autodl-tmp}/WEC2/val/images"
+      annotations_file: "${DATASET_ROOT:/root/autodl-tmp}/WEC2/val.txt"
+    test:
+      images_dir: "${DATASET_ROOT:/root/autodl-tmp}/WEC2/test/images"
+      annotations_file: "${DATASET_ROOT:/root/autodl-tmp}/WEC2/test/test.txt"
+    
+    # 数据集特定配置
+    load_density_map: true
+    num_workers: 6                # 根据CPU核心数优化
+    pin_memory: true
+
+# ========================================
+# 🎨 数据预处理和增强配置
+# ========================================
+preprocessing:
+  # ImageNet标准归一化
+  normalize:
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+    
+  # 统一的变换配置
+  synchronized_transform:
+    image_size: [256, 256]       # 与实际训练尺寸一致
+    keep_aspect_ratio: false     # 允许拉伸以保持尺寸一致
+    pad_color: [114, 114, 114]   # 灰色填充
+
+# 数据增强 - 适合计数任务的保守策略
+augmentation:
+  # 基础几何增强
+  resize_factor: 1.1             # 温和的缩放因子
+  random_crop: true              
+  horizontal_flip_prob: 0.5      
+  vertical_flip_prob: 0.3        # 降低垂直翻转概率
+  
+  # 温和的颜色增强
+  color_jitter:
+    brightness: 0.2              # 降低颜色扰动强度
+    contrast: 0.2
+    saturation: 0.2
+    hue: 0.05
+  
+  # 几何变换
+  random_rotation:
+    enabled: true
+    max_angle: 10                # 降低旋转角度
+  
+  random_scale:
+    enabled: true
+    scale_min: 0.99              # 更保守的缩放范围
+    scale_max: 1.01
+  
+  # 高级增强 - 谨慎使用
+  mixup:
+    enabled: false               # 暂时禁用，避免对计数任务的负面影响
+    alpha: 0.2
+    prob: 0.1
+  
+  cutmix:
+    enabled: false               # 暂时禁用
+    alpha: 1.0
+    prob: 0.0
+  
+  # 适度的随机擦除
+  random_erasing:
+    enabled: true
+    prob: 0.15                   # 降低概率
+    scale: [0.01, 0.2]           # 更小的擦除区域
+    ratio: [0.5, 2.0]            # 更合理的宽高比
+  
+  # 计数保持配置
+  count_tolerance: 0.02          # 2%容忍度
+  validate_count_preservation: true
+
+# ========================================
+# 📉 损失函数配置 - 修复指标不一致
+# ========================================
+loss:
+  # 🔧 修复2: 损失权重优化，平衡各项损失
+  count_loss_weight: 1.0         # 主要损失
+  density_loss_weight: 0.3       # 降低密度损失权重
+  seg_loss_weight: 0.05          # 进一步降低分割损失权重
+  
+  # 🔧 修复3: 使用L1损失与MAE评估保持一致
+  count_loss_type: "l1"          # L1损失，与MAE指标一致
+  huber_delta: 1.0               # Huber损失参数
+  
+  # 鲁棒性配置
+  use_robust_loss: true          # 启用鲁棒损失
+  
+  # 调试配置
+  debug_mode: false              # 生产环境关闭调试
+
+# ========================================
+# 🏋️ 训练配置 - 解决训练不稳定问题
+# ========================================
+training:
+  # 基础训练参数
+  num_epochs: 60                # 增加训练轮数
+  batch_size: 6                  # 适中的批次大小，平衡性能和稳定性
+  learning_rate: 2e-4            # 降低基础学习率，提高稳定性
+  weight_decay: 5e-5             # 降低权重衰减，避免过度正则化
+  
+  # 优化器配置
+  optimizer: "adamw"
+  adamw_beta1: 0.9
+  adamw_beta2: 0.999
+  adamw_eps: 1e-8
+  
+  # 🔧 修复4: 分层学习率优化，解决Counter学习不足
+  layer_lr_multipliers:
+    mssg_encoder: 0.9            # 提升MSSG学习能力
+    encoder_local: 1.0           # 基准学习率
+    fusion: 1.1                  # 适度提升融合学习
+    counter: 1.2                 # 适中提升，避免过高导致不稳定
+    segmentation: 0.8            # 分割分支使用较低学习率
+  
+  # 分层权重衰减
+  layer_weight_decay:
+    mssg_encoder: 3e-5           # 适中的权重衰减
+    encoder_local: 5e-5          # 基准权重衰减
+    fusion: 4e-5                 # 融合模块权重衰减
+    counter: 2e-5                # Counter较低权重衰减，避免过度约束
+    segmentation: 6e-5           # 分割模块适中权重衰减
+  
+  # 学习率调度优化
+  scheduler: "cosine_restart"
+  warmup_epochs: 8               # 增加预热轮数
+  T_0: 25                        # 调整重启周期
+  T_mult: 1.5                    # 温和的周期倍增
+  eta_min: 1e-6                  # 更低的最小学习率
+  
+  # 🔧 修复5: 梯度管理优化，解决梯度消失/爆炸
+  gradient_clipping:
+    global_max_norm: 3.0         # 适中的全局梯度裁剪
+    enhanced_min_clip: 3.0       # 一致的增强裁剪值
+    
+    # 精细化模块梯度控制
+    module_clip_ranges:
+      mssg_encoder: [-0.3, 0.3]  # 适中的MSSG梯度范围
+      encoder_local: [-0.4, 0.4] # CNN分支梯度范围
+      fusion: [-0.4, 0.4]        # 融合模块梯度范围
+      counter: [-0.6, 0.6]       # Counter适度放宽梯度范围
+      segmentation: [-0.3, 0.3]  # 分割模块梯度范围
+    
+    # 监控配置
+    warmup_steps: 1500           # 增加预热步数
+    log_frequency: 20            # 适中的日志频率
+  
+  # 内存和性能配置
+  use_amp: false                 # 禁用AMP避免数值问题
+  pin_memory: true               
+  num_workers: 6                 # 优化数据加载
+  
+  # 自适应批次大小 - 暂时禁用保持稳定性
+  adaptive_batch_size:
+    enabled: false               
+    initial_batch_size: 6
+    min_batch_size: 2
+    max_batch_size: 16
+  
+  # 🔧 修复6: 早停优化，平衡收敛和过拟合
+  early_stopping:
+    patience: 30                 # 增加耐心值
+    min_delta: 5e-5              # 降低改善阈值
+    restore_best_weights: true   
+    dynamic_patience: true       
+    trend_window: 8              # 增加趋势分析窗口
+    max_patience: 80             # 增加最大耐心值
+  
+  # 目录配置
+  save_dir: "./hlnet_checkpoints_optimized"
+  log_dir: "./hlnet_logs_optimized"
+  save_frequency: 5              
+  max_checkpoints: 8             # 增加保存的检查点数量
+  
+  # 日志配置
+  log_level: "INFO"
+  print_every: 20                # 降低打印频率
+  val_every: 1                   
+  
+  # 可视化配置
+  visualization:
+    enabled: true
+    save_predictions: true
+    save_frequency: 8            # 降低可视化频率
+    num_visual_samples: 6        # 增加可视化样本
+    visual_dir: "hlnet_visualizations_optimized"
+
+# ========================================
+# 🔬 诊断和监控配置
+# ========================================
+diagnostics:
+  # 简化的诊断系统
+  enabled: true
+  window_size: 15                # 增加分析窗口
+  
+  # 诊断阈值优化
+  stagnation_threshold: 0.0003   # 更敏感的停滞检测
+  oscillation_threshold: 0.08    # 适中的震荡阈值
+  
+  # 梯度监控简化
+  gradient_monitor:
+    clip_value: 3.0              # 与训练配置一致
+    log_frequency: 20            
+    warmup_steps: 1500           
+  
+  # 输出诊断优化
+  output_diagnosis:
+    enabled: true
+    frequency: 100               # 降低诊断频率
+    max_count_threshold: 200     # 适中的计数阈值
+    min_count_threshold: 0       
+    
+  # 数值稳定性监控
+  stability_monitor:
+    enabled: true
+    loss_spike_threshold: 5.0    # 适中的损失峰值阈值
+    gradient_explosion_threshold: 3.0  
+    parameter_change_threshold: 0.05   # 参数变化监控
+
+# ========================================
+# ⚙️ 系统配置 - 稳定性优化
+# ========================================
+system:
+  # 随机性控制
+  seed: 2024                     # 使用年份作为种子
+  deterministic: true            # 启用确定性模式提高可复现性
+  
+  # 设备配置
+  device: "auto"                 
+  
+  # CUDA优化
+  cuda_optimization:
+    empty_cache: true            
+    benchmark: false             # 禁用benchmark提高稳定性
+    allow_tf32: false            # 禁用TF32保证数值精度
+    max_split_size_mb: 64        # 降低内存分割大小
+  
+  # 性能配置
+  torch_compile: false           # 禁用编译保持稳定
+  channels_last: false           
+
+# ========================================
+# 🚀 推理配置
+# ========================================
+inference:
+  # 模型路径
+  model_path: "./hlnet_checkpoints_optimized/best_model.pth"
+  
+  # 推理参数
+  batch_size: 1
+  use_amp: false                 
+  
+  # 后处理配置
+  post_processing:
+    normalize_output: false      # 与训练保持一致
+    clip_negative: true          
+    max_count_threshold: 500     # 与模型配置一致
+  
+  # 输出配置
+  output_dir: "./hlnet_results_optimized"
+  save_visualizations: true
+  save_predictions: true
+  save_density_maps: true
+  save_segmentation_maps: true
+
+# ========================================
+# 📊 实验配置
+# ========================================
+experiment:
+  # 实验信息
+  name: "hlnet_optimized"
+  version: "v2.0"
+  description: "HLNet优化版本：修复训练不稳定、消除硬编码、解决数据类型不一致问题"
+  
+  # 实验追踪
+  tracking:
+    enabled: false               # 可选择启用wandb等工具
+    project_name: "plant_counting_optimized"
+    experiment_name: "hlnet_fixed"
+  
+  # 优化说明
+  notes: |
+    优化要点：
+    1. 修复预测值数据类型不一致问题
+    2. 优化梯度管理策略，避免梯度消失/爆炸
+    3. 统一归一化策略，解决R²负值问题
+    4. 简化内存管理，提高训练稳定性
+    5. 消除所有硬编码值，提高配置灵活性
+    6. 优化学习率和权重衰减策略
+    7. 改进数据增强策略，适合计数任务 

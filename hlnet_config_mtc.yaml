@@ -1,0 +1,252 @@
+augmentation:
+  color_jitter:
+    brightness: 0.2
+    contrast: 0.2
+    hue: 0.05
+    saturation: 0.2
+  count_tolerance: 0.02
+  cutmix:
+    alpha: 1.0
+    enabled: false
+    prob: 0.0
+  horizontal_flip_prob: 0.5
+  mixup:
+    alpha: 0.2
+    enabled: false
+    prob: 0.1
+  random_crop: true
+  random_erasing:
+    enabled: true
+    prob: 0.15
+    ratio:
+    - 0.5
+    - 2.0
+    scale:
+    - 0.01
+    - 0.2
+  random_rotation:
+    enabled: true
+    max_angle: 10
+  random_scale:
+    enabled: true
+    scale_max: 1.01
+    scale_min: 0.99
+  resize_factor: 1.1
+  validate_count_preservation: true
+  vertical_flip_prob: 0.3
+datasets:
+  MTC2:
+    load_density_map: true
+    num_workers: 6
+    pin_memory: true
+    test:
+      annotations_file: ${DATASET_ROOT:/root/autodl-tmp}/MTC2/test/test.txt
+      images_dir: ${DATASET_ROOT:/root/autodl-tmp}/MTC2/test/images
+    train:
+      annotations_file: ${DATASET_ROOT:/root/autodl-tmp}/MTC2/train.txt
+      images_dir: ${DATASET_ROOT:/root/autodl-tmp}/MTC2/train/images
+    val:
+      annotations_file: ${DATASET_ROOT:/root/autodl-tmp}/MTC2/val.txt
+      images_dir: ${DATASET_ROOT:/root/autodl-tmp}/MTC2/val/images
+  bbox_to_point_strategy: center
+  root_dir: ${DATASET_ROOT:/root/autodl-tmp}/MTC2
+diagnostics:
+  enabled: true
+  gradient_monitor:
+    clip_value: 3.0
+    log_frequency: 20
+    warmup_steps: 1500
+  oscillation_threshold: 0.08
+  output_diagnosis:
+    enabled: true
+    frequency: 100
+    max_count_threshold: 200
+    min_count_threshold: 0
+  stability_monitor:
+    enabled: true
+    gradient_explosion_threshold: 3.0
+    loss_spike_threshold: 5.0
+    parameter_change_threshold: 0.05
+  stagnation_threshold: 0.0003
+  window_size: 15
+experiment:
+  description: HLNet优化版本：修复训练不稳定、消除硬编码、解决数据类型不一致问题
+  name: hlnet_optimized
+  notes: '优化要点：
+
+    1. 修复预测值数据类型不一致问题
+
+    2. 优化梯度管理策略，避免梯度消失/爆炸
+
+    3. 统一归一化策略，解决R²负值问题
+
+    4. 简化内存管理，提高训练稳定性
+
+    5. 消除所有硬编码值，提高配置灵活性
+
+    6. 优化学习率和权重衰减策略
+
+    7. 改进数据增强策略，适合计数任务 '
+  tracking:
+    enabled: false
+    experiment_name: hlnet_fixed
+    project_name: plant_counting_optimized
+  version: v2.0
+inference:
+  batch_size: 1
+  model_path: ./hlnet_checkpoints_optimized/best_model.pth
+  output_dir: ./hlnet_results_optimized
+  post_processing:
+    clip_negative: true
+    max_count_threshold: 500
+    normalize_output: false
+  save_density_maps: true
+  save_predictions: true
+  save_segmentation_maps: true
+  save_visualizations: true
+  use_amp: false
+loss:
+  count_loss_type: l1
+  count_loss_weight: 1.0
+  debug_mode: false
+  density_loss_weight: 0.3
+  huber_delta: 1.0
+  seg_loss_weight: 0.05
+  use_robust_loss: true
+model:
+  ablation_mode: only_mssg
+  arc: tasselnetv2plus
+  counter_init:
+    bias_init: 0.05
+    bn_weight_mean: 1.0
+    bn_weight_std: 0.08
+    weight_std: 0.03
+  in_channels: 3
+  input_image_size:
+  - 256
+  - 256
+  input_size: 64
+  max_count: 500.0
+  min_count: 0.0
+  normalize_output: false
+  normalizer:
+    stability_max: 1e4
+    stability_min: 1e-8
+  output_stride: 8
+  patch_size: 2
+  use_checkpoint: true
+  use_memory_efficient: true
+  # 🔧 梯度检查点细粒度控制
+  checkpoint_config:
+    use_fusion_checkpoint: false    # 🚨 关键修复：禁用融合模块检查点（避免_StopRecomputationError）
+    preserve_rng_state: true        # 保持RNG状态一致性
+    use_reentrant: false           # 使用非重入式检查点
+  # 🔧 配置化修复：模块启用控制
+  enable_modules:
+    mssg_optimized: false      # 是否启用MSSG模块
+    patch_scanning: false      # 是否启用多方向扫描
+preprocessing:
+  normalize:
+    mean:
+    - 0.485
+    - 0.456
+    - 0.406
+    std:
+    - 0.229
+    - 0.224
+    - 0.225
+  synchronized_transform:
+    image_size:
+    - 256
+    - 256
+    keep_aspect_ratio: false
+    pad_color:
+    - 114
+    - 114
+    - 114
+system:
+  channels_last: false
+  cuda_optimization:
+    allow_tf32: false
+    benchmark: false
+    empty_cache: true
+    max_split_size_mb: 64
+  deterministic: true
+  device: auto
+  seed: 2024
+  torch_compile: false
+training:
+  T_0: 25
+  T_mult: 1.5
+  adamw_beta1: 0.9
+  adamw_beta2: 0.999
+  adamw_eps: 1e-8
+  adaptive_batch_size:
+    enabled: false
+    initial_batch_size: 6
+    max_batch_size: 16
+    min_batch_size: 2
+  batch_size: 6
+  early_stopping:
+    dynamic_patience: true
+    max_patience: 80
+    min_delta: 5e-5
+    patience: 30
+    restore_best_weights: true
+    trend_window: 8
+  eta_min: 1e-6
+  gradient_clipping:
+    enhanced_min_clip: 3.0
+    global_max_norm: 3.0
+    log_frequency: 20
+    module_clip_ranges:
+      counter:
+      - -0.6
+      - 0.6
+      encoder_local:
+      - -0.4
+      - 0.4
+      fusion:
+      - -0.4
+      - 0.4
+      mssg_encoder:
+      - -0.3
+      - 0.3
+      segmentation:
+      - -0.3
+      - 0.3
+    warmup_steps: 1500
+  layer_lr_multipliers:
+    counter: 1.2
+    encoder_local: 1.0
+    fusion: 1.1
+    mssg_encoder: 0.9
+    segmentation: 0.8
+  layer_weight_decay:
+    counter: 2e-5
+    encoder_local: 5e-5
+    fusion: 4e-5
+    mssg_encoder: 3e-5
+    segmentation: 6e-5
+  learning_rate: 2e-4
+  log_dir: ./hlnet_logs_optimized
+  log_level: INFO
+  max_checkpoints: 8
+  num_epochs: 60
+  num_workers: 6
+  optimizer: adamw
+  pin_memory: true
+  print_every: 20
+  save_dir: ./hlnet_checkpoints_optimized
+  save_frequency: 5
+  scheduler: cosine_restart
+  use_amp: false
+  val_every: 1
+  visualization:
+    enabled: true
+    num_visual_samples: 6
+    save_frequency: 8
+    save_predictions: true
+    visual_dir: hlnet_visualizations_optimized
+  warmup_epochs: 8
+  weight_decay: 5e-5
